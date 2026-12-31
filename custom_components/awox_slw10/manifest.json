@@ -1,0 +1,11 @@
+{
+  "domain": "awox_slw10",
+  "name": "Awox SL-W10",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://www.home-assistant.io",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "version": "0.2.0"
+}

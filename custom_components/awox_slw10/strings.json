@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Awox SL-W10",
+        "description": "The speaker's address on the home network. Home Assistant finds the light from that address.",
+        "data": {
+          "host": "Host"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No SL-W10 light answered at that address."
+    },
+    "abort": {
+      "already_configured": "This speaker is already configured."
+    }
+  }
+}

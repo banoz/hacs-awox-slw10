@@ -1,0 +1,131 @@
+"""Awox SL-W10 light."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .const import CONF_HOST, DOMAIN
+from .upnp import CannotConnect, LightRoot, discover, soap, value
+
+_LOGGER = logging.getLogger(__name__)
+PLATFORMS = ["light"]
+SCAN_INTERVAL = timedelta(seconds=20)
+
+SWITCH = "/aw/DimmableLight_SwitchPower/control"
+DIMMING = "/aw/DimmableLight_Dimming/control"
+WHITE = "/aw/DimmableLight_X_WhiteLight/control"
+COLOR = "/aw/DimmableLight_X_ColorLight/control"
+SWITCH_SERVICE = "urn:schemas-upnp-org:service:SwitchPower:1"
+DIMMING_SERVICE = "urn:schemas-upnp-org:service:Dimming:1"
+WHITE_SERVICE = "urn:schemas-awox-com:service:X_WhiteLight:1"
+COLOR_SERVICE = "urn:schemas-awox-com:service:X_ColorLight:1"
+
+
+class AwoxData:
+    """Last reading of the light."""
+
+    def __init__(self, on: bool, level: int, temperature: int, color: bool, red: int, green: int, blue: int) -> None:
+        self.on = on
+        self.level = level
+        self.temperature = temperature
+        self.color = color
+        self.red = red
+        self.green = green
+        self.blue = blue
+
+
+class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
+    """Poll one SL-W10 and send its UPnP light actions."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        super().__init__(hass, logger=_LOGGER, name=DOMAIN, update_interval=SCAN_INTERVAL)
+        self.entry = entry
+        self.root: LightRoot | None = None
+
+    @property
+    def host(self) -> str:
+        return self.entry.data[CONF_HOST]
+
+    def _root(self) -> LightRoot:
+        cached = self.root.port if self.root else self.entry.data.get("port")
+        self.root = discover(self.host, cached)
+        if self.root.port != self.entry.data.get("port"):
+            self.hass.loop.call_soon_threadsafe(self._store_port)
+        return self.root
+
+    def _store_port(self) -> None:
+        if self.root is None:
+            return
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, "port": self.root.port})
+
+    def _call(self, control: str, service: str, action: str, arguments: dict[str, str] | None = None) -> str:
+        root = self.root or self._root()
+        try:
+            return soap(root.origin, control, service, action, arguments)
+        except CannotConnect:
+            self.root = None
+            root = self._root()
+            return soap(root.origin, control, service, action, arguments)
+
+    def read(self) -> AwoxData:
+        """Read power, dimming, white temperature, and RGB."""
+        status = value(self._call(SWITCH, SWITCH_SERVICE, "GetStatus"), "ResultStatus")
+        level = value(self._call(DIMMING, DIMMING_SERVICE, "GetLoadLevelStatus"), "retLoadlevelStatus")
+        temperature = value(self._call(WHITE, WHITE_SERVICE, "GetTemperature"), "Temperature")
+        mode = value(self._call(COLOR, COLOR_SERVICE, "GetCurrentMode"), "CurrentMode")
+        rgb = value(self._call(COLOR, COLOR_SERVICE, "GetRGBColor"), "RGBColor") or "0,0,0"
+        parts = [piece.strip() for piece in rgb.split(",")]
+        if len(parts) != 3 or not all(piece.isdigit() for piece in parts):
+            red = green = blue = 0
+        else:
+            red, green, blue = (max(0, min(255, int(piece))) for piece in parts)
+        return AwoxData(
+            on=status in {"1", "true", "True"},
+            level=max(0, min(100, int(level or 0))),
+            temperature=max(0, min(100, int(temperature or 0))),
+            color=mode in {"1", "true", "True"},
+            red=red,
+            green=green,
+            blue=blue,
+        )
+
+    def apply(self, on: bool, level: int, temperature: int, color: bool, red: int, green: int, blue: int) -> None:
+        """Send one complete light state."""
+        self._call(SWITCH, SWITCH_SERVICE, "SetTarget", {"newTargetValue": "1" if on else "0"})
+        if not on:
+            return
+        self._call(DIMMING, DIMMING_SERVICE, "SetLoadLevelTarget", {"newLoadlevelTarget": str(level)})
+        if color:
+            self._call(COLOR, COLOR_SERVICE, "SetCurrentMode", {"CurrentMode": "1"})
+            self._call(COLOR, COLOR_SERVICE, "SetRGBColor", {"RGBColor": f"{red},{green},{blue}"})
+            return
+        self._call(COLOR, COLOR_SERVICE, "SetCurrentMode", {"CurrentMode": "0"})
+        self._call(WHITE, WHITE_SERVICE, "SetTemperature", {"Temperature": str(temperature)})
+
+    async def _async_update_data(self) -> AwoxData:
+        try:
+            return await self.hass.async_add_executor_job(self.read)
+        except (CannotConnect, ValueError) as err:
+            raise UpdateFailed(str(err)) from err
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Start polling this speaker."""
+    coordinator = AwoxCoordinator(hass, entry)
+    await coordinator.async_config_entry_first_refresh()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Stop polling this speaker."""
+    unload = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload:
+        hass.data[DOMAIN].pop(entry.entry_id)
+    return unload
