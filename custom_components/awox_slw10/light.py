@@ -11,10 +11,11 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import AwoxCoordinator, AwoxData
+from . import AwoxCoordinator
 from .const import DOMAIN, MAX_KELVIN, MIN_KELVIN, MIRED_COOL, MIRED_WARM
 from .upnp import CannotConnect
 
@@ -131,10 +132,9 @@ class AwoxLight(LightEntity):
 
     async def _apply(self, on: bool, level: int, temperature: int, color: bool, red: int, green: int, blue: int) -> None:
         try:
-            await self.hass.async_add_executor_job(
+            generation, data = await self.hass.async_add_executor_job(
                 self.coordinator.apply, on, level, temperature, color, red, green, blue
             )
         except CannotConnect as err:
-            self.coordinator.async_set_update_error(err)
-            return
-        self.coordinator.async_set_updated_data(AwoxData(on, level, temperature, color, red, green, blue))
+            raise HomeAssistantError("The speaker did not accept the light change") from err
+        self.coordinator.publish(generation, data)

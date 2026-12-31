@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,6 +17,8 @@ from .upnp import CannotConnect, LightRoot, discover, soap, value
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["light"]
 SCAN_INTERVAL = timedelta(seconds=20)
+QUIET_AFTER_COMMAND = 5.0
+READ_FAILURES_BEFORE_UNAVAILABLE = 3
 
 SWITCH = "/aw/DimmableLight_SwitchPower/control"
 DIMMING = "/aw/DimmableLight_Dimming/control"
@@ -46,6 +50,12 @@ class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
         super().__init__(hass, logger=_LOGGER, name=DOMAIN, update_interval=SCAN_INTERVAL)
         self.entry = entry
         self.root: LightRoot | None = None
+        self._io = threading.Lock()
+        self._generation = 0
+        self._published = 0
+        self._latest: AwoxData | None = None
+        self._quiet_until = 0.0
+        self._read_failures = 0
 
     @property
     def host(self) -> str:
@@ -54,14 +64,7 @@ class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
     def _root(self) -> LightRoot:
         cached = self.root.port if self.root else self.entry.data.get("port")
         self.root = discover(self.host, cached)
-        if self.root.port != self.entry.data.get("port"):
-            self.hass.loop.call_soon_threadsafe(self._store_port)
         return self.root
-
-    def _store_port(self) -> None:
-        if self.root is None:
-            return
-        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, "port": self.root.port})
 
     def _call(self, control: str, service: str, action: str, arguments: dict[str, str] | None = None) -> str:
         root = self.root or self._root()
@@ -72,7 +75,28 @@ class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
             root = self._root()
             return soap(root.origin, control, service, action, arguments)
 
-    def read(self) -> AwoxData:
+    def _remember(self, data: AwoxData) -> tuple[int, AwoxData]:
+        self._generation += 1
+        self._latest = data
+        self._read_failures = 0
+        return self._generation, data
+
+    def read(self) -> tuple[int, AwoxData]:
+        """Read the light unless a command just finished."""
+        with self._io:
+            if self._latest is not None and time.monotonic() < self._quiet_until:
+                return self._generation, self._latest
+            try:
+                data = self._read_device()
+            except (CannotConnect, ValueError):
+                self._read_failures += 1
+                if self._latest is not None and self._read_failures < READ_FAILURES_BEFORE_UNAVAILABLE:
+                    _LOGGER.debug("Keeping the last light state after a failed read")
+                    return self._generation, self._latest
+                raise
+            return self._remember(data)
+
+    def _read_device(self) -> AwoxData:
         """Read power, dimming, white temperature, and RGB."""
         status = value(self._call(SWITCH, SWITCH_SERVICE, "GetStatus"), "ResultStatus")
         level = value(self._call(DIMMING, DIMMING_SERVICE, "GetLoadLevelStatus"), "retLoadlevelStatus")
@@ -94,24 +118,37 @@ class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
             blue=blue,
         )
 
-    def apply(self, on: bool, level: int, temperature: int, color: bool, red: int, green: int, blue: int) -> None:
-        """Send one complete light state."""
-        self._call(SWITCH, SWITCH_SERVICE, "SetTarget", {"newTargetValue": "1" if on else "0"})
-        if not on:
+    def apply(self, on: bool, level: int, temperature: int, color: bool, red: int, green: int, blue: int) -> tuple[int, AwoxData]:
+        """Send one complete light state and remember it."""
+        with self._io:
+            self._call(SWITCH, SWITCH_SERVICE, "SetTarget", {"newTargetValue": "1" if on else "0"})
+            if on:
+                self._call(DIMMING, DIMMING_SERVICE, "SetLoadLevelTarget", {"newLoadlevelTarget": str(level)})
+                if color:
+                    self._call(COLOR, COLOR_SERVICE, "SetCurrentMode", {"CurrentMode": "1"})
+                    self._call(COLOR, COLOR_SERVICE, "SetRGBColor", {"RGBColor": f"{red},{green},{blue}"})
+                else:
+                    self._call(COLOR, COLOR_SERVICE, "SetCurrentMode", {"CurrentMode": "0"})
+                    self._call(WHITE, WHITE_SERVICE, "SetTemperature", {"Temperature": str(temperature)})
+            self._quiet_until = time.monotonic() + QUIET_AFTER_COMMAND
+            return self._remember(AwoxData(on, level, temperature, color, red, green, blue))
+
+    def publish(self, generation: int, data: AwoxData) -> None:
+        """Apply a result unless a newer command or poll already won."""
+        if generation < self._published:
             return
-        self._call(DIMMING, DIMMING_SERVICE, "SetLoadLevelTarget", {"newLoadlevelTarget": str(level)})
-        if color:
-            self._call(COLOR, COLOR_SERVICE, "SetCurrentMode", {"CurrentMode": "1"})
-            self._call(COLOR, COLOR_SERVICE, "SetRGBColor", {"RGBColor": f"{red},{green},{blue}"})
-            return
-        self._call(COLOR, COLOR_SERVICE, "SetCurrentMode", {"CurrentMode": "0"})
-        self._call(WHITE, WHITE_SERVICE, "SetTemperature", {"Temperature": str(temperature)})
+        self._published = generation
+        self.async_set_updated_data(data)
 
     async def _async_update_data(self) -> AwoxData:
         try:
-            return await self.hass.async_add_executor_job(self.read)
+            generation, data = await self.hass.async_add_executor_job(self.read)
         except (CannotConnect, ValueError) as err:
             raise UpdateFailed(str(err)) from err
+        if generation < self._published:
+            return self.data
+        self._published = generation
+        return data
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
