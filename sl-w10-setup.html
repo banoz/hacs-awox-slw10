@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SL-W10 setup</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #14120f;
+      --card: #221e19;
+      --line: #3a332b;
+      --text: #f4efe6;
+      --muted: #b7ab9c;
+      --amber: #e8a04a;
+      --amber-ink: #2a1c08;
+      --danger: #ffb4a8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font: 17px/1.45 "Segoe UI", sans-serif;
+    }
+    main {
+      max-width: 34rem;
+      margin: 0 auto;
+      padding: max(1.25rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom));
+    }
+    h1 { font-size: 1.7rem; font-weight: 650; margin: 0 0 0.35rem; }
+    h2 { font-size: 1.05rem; margin: 1.4rem 0 0.55rem; }
+    p, li { color: var(--muted); }
+    ol { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+    a { color: var(--amber); }
+    section, .result {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 0.9rem;
+      margin-top: 0.9rem;
+    }
+    label { display: block; margin: 0.7rem 0 0.3rem; }
+    input[type="password"], input[type="text"], select, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #100e0c;
+      color: var(--text);
+      font: inherit;
+      padding: 0.7rem 0.75rem;
+    }
+    textarea { min-height: 7rem; resize: vertical; }
+    button, .link-button {
+      display: inline-block;
+      width: 100%;
+      margin-top: 0.75rem;
+      border: 0;
+      border-radius: 999px;
+      background: var(--amber);
+      color: var(--amber-ink);
+      font: inherit;
+      font-weight: 650;
+      text-align: center;
+      text-decoration: none;
+      padding: 0.8rem 1rem;
+    }
+    button:disabled { opacity: 0.45; }
+    .network {
+      display: flex;
+      gap: 0.7rem;
+      align-items: flex-start;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0.7rem;
+      margin-top: 0.5rem;
+    }
+    .network strong { display: block; color: var(--text); }
+    .network span, .status { color: var(--muted); font-size: 0.92rem; }
+    .status { min-height: 1.3rem; margin-top: 0.6rem; }
+    .status.error { color: var(--danger); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SL-W10 setup</h1>
+    <p>Use this page on the phone or computer that is joined to the speaker, after a factory reset.</p>
+    <ol>
+      <li>Hold the button next to the speaker for 5 seconds, then wait about a minute.</li>
+      <li>Join its open Wi-Fi. The BSSID starts with <strong>00:1b:a0</strong>. Skip names ending in <strong>_EXT</strong> or <strong>_EXT2</strong>.</li>
+      <li>If the browser asks to access the local network, allow it.</li>
+    </ol>
+
+    <section>
+      <h2>Networks the speaker can see</h2>
+      <p>The speaker is at 192.168.0.1. A page opened from storage cannot always read that address, so paste the list if loading fails.</p>
+      <a class="link-button" href="http://192.168.0.1:34000/Network/Wifi/List.json" target="_blank" rel="noopener">Open the network list</a>
+      <button id="load" type="button">Load the network list</button>
+      <label for="paste">Or paste the list here</label>
+      <textarea id="paste" spellcheck="false" placeholder='{"ap_list":[...]}'></textarea>
+      <button id="use-paste" type="button">Use pasted list</button>
+      <p id="list-status" class="status" role="status"></p>
+    </section>
+
+    <section id="pick" class="hidden">
+      <h2>Send your network</h2>
+      <div id="networks"></div>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="off">
+      <p>Sending leaves this page. Android blocks a background request, so the browser opens the speaker directly. A connection error after that usually means the speaker accepted the network and shut down this Wi-Fi.</p>
+      <button id="send" type="button">Send to the speaker</button>
+      <p id="send-status" class="status" role="status"></p>
+    </section>
+
+    <section>
+      <h2>Enter a hidden network</h2>
+      <p>A hidden network is not in the scan. The request sets <strong>hidden</strong> to true. BSSID can stay empty. Sending leaves this page, and a connection error afterwards usually means the speaker accepted it.</p>
+      <label for="manual-ssid">Network name</label>
+      <input id="manual-ssid" type="text" autocomplete="off" spellcheck="false">
+      <label for="manual-auth">Security</label>
+      <select id="manual-auth">
+        <option value="WPA2-PSK">WPA2</option>
+        <option value="WPA-PSK">WPA</option>
+        <option value="WEP">WEP</option>
+        <option value="OPEN">Open</option>
+      </select>
+      <label for="manual-password">Password</label>
+      <input id="manual-password" type="password" autocomplete="off">
+      <label for="manual-bssid">BSSID, if you know it</label>
+      <input id="manual-bssid" type="text" autocomplete="off" spellcheck="false" placeholder="aa:bb:cc:dd:ee:ff">
+      <button id="send-manual" type="button">Send hidden network</button>
+      <p id="manual-status" class="status" role="status"></p>
+    </section>
+  </main>
+  <script>
+    const listStatus = document.querySelector("#list-status");
+    const sendStatus = document.querySelector("#send-status");
+    const networks = document.querySelector("#networks");
+    let selected = null;
+
+    function setStatus(node, text, failed) {
+      node.textContent = text;
+      node.classList.toggle("error", Boolean(failed));
+    }
+
+    function authType(capabilities) {
+      const text = Array.isArray(capabilities) ? capabilities.join(" ") : String(capabilities || "");
+      if (text.includes("WPA2")) return "WPA2-PSK";
+      if (text.includes("WPA3") || text.includes("SAE")) return null;
+      if (text.includes("WPA")) return "WPA-PSK";
+      if (text.includes("WEP")) return "WEP";
+      return "OPEN";
+    }
+
+    function showNetworks(points) {
+      const bySsid = new Map();
+      points.forEach((point) => {
+        if (!point || !point.ssid || !point.bssid) return;
+        const level = Number(point.raw_level ?? -999);
+        const current = bySsid.get(point.ssid);
+        if (!current || level > current.level) bySsid.set(point.ssid, { point, level });
+      });
+      networks.replaceChildren();
+      selected = null;
+      if (bySsid.size === 0) {
+        setStatus(listStatus, "That list has no networks.", true);
+        document.querySelector("#pick").classList.add("hidden");
+        return;
+      }
+      bySsid.forEach(({ point, level }) => {
+        const kind = authType(point.capabilities);
+        const row = document.createElement("label");
+        row.className = "network";
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = "ssid";
+        input.addEventListener("change", () => { selected = point; });
+        const text = document.createElement("div");
+        const name = document.createElement("strong");
+        name.textContent = point.ssid;
+        const detail = document.createElement("span");
+        detail.textContent = (kind || "WPA3, not supported") + " · signal " + level;
+        text.append(name, detail);
+        row.append(input, text);
+        networks.append(row);
+      });
+      document.querySelector("#pick").classList.remove("hidden");
+      setStatus(listStatus, bySsid.size + " networks. Pick one and send the password.", false);
+    }
+
+    function parseList(text) {
+      const payload = JSON.parse(text);
+      const points = payload && Array.isArray(payload.ap_list) ? payload.ap_list : payload;
+      if (!Array.isArray(points)) throw new Error("no list");
+      return points;
+    }
+
+    document.querySelector("#load").addEventListener("click", async () => {
+      setStatus(listStatus, "Asking the speaker…", false);
+      try {
+        const response = await fetch("http://192.168.0.1:34000/Network/Wifi/List.json", { cache: "no-store" });
+        if (!response.ok) throw new Error(String(response.status));
+        showNetworks(parseList(await response.text()));
+      } catch (error) {
+        setStatus(listStatus, "The page could not read the list. Open it, copy the whole page, and paste it below.", true);
+      }
+    });
+
+    document.querySelector("#use-paste").addEventListener("click", () => {
+      try {
+        showNetworks(parseList(document.querySelector("#paste").value));
+      } catch (error) {
+        setStatus(listStatus, "That paste is not the network list.", true);
+      }
+    });
+
+    function sendCredentials(body) {
+      const form = document.createElement("form");
+      const payload = document.createElement("input");
+      form.method = "POST";
+      form.action = "http://192.168.0.1:34000/Network/Wifi/Connect.json";
+      form.enctype = "text/plain";
+      form.acceptCharset = "UTF-8";
+      payload.type = "hidden";
+      payload.name = JSON.stringify(body);
+      payload.value = "";
+      form.append(payload);
+      document.body.append(form);
+      form.submit();
+    }
+
+    document.querySelector("#send").addEventListener("click", () => {
+      if (!selected) {
+        setStatus(sendStatus, "Pick a network first.", true);
+        return;
+      }
+      const kind = authType(selected.capabilities);
+      const password = document.querySelector("#password").value;
+      if (kind === null) {
+        setStatus(sendStatus, "The speaker's app only sends WPA2, WPA, WEP, or open.", true);
+        return;
+      }
+      if (kind !== "OPEN" && password === "") {
+        setStatus(sendStatus, "This network needs a password.", true);
+        return;
+      }
+      const body = {
+        bssid: selected.bssid,
+        ssid: selected.ssid,
+        hidden: false,
+        auth_type: kind,
+      };
+      if (password) body.password = password;
+      sendCredentials(body);
+    });
+
+    document.querySelector("#send-manual").addEventListener("click", () => {
+      const manualStatus = document.querySelector("#manual-status");
+      const ssid = document.querySelector("#manual-ssid").value.trim();
+      const kind = document.querySelector("#manual-auth").value;
+      const password = document.querySelector("#manual-password").value;
+      const bssid = document.querySelector("#manual-bssid").value.trim().toLowerCase();
+      if (ssid === "") {
+        setStatus(manualStatus, "Enter the network name.", true);
+        return;
+      }
+      if (kind !== "OPEN" && password === "") {
+        setStatus(manualStatus, "This network needs a password.", true);
+        return;
+      }
+      if (bssid !== "" && !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(bssid)) {
+        setStatus(manualStatus, "BSSID looks like aa:bb:cc:dd:ee:ff.", true);
+        return;
+      }
+      const body = { ssid, hidden: true, auth_type: kind };
+      if (bssid) body.bssid = bssid;
+      if (password) body.password = password;
+      sendCredentials(body);
+    });
+  </script>
+</body>
+</html>

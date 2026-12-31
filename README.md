@@ -14,3 +14,7 @@ This repository is not in the HACS default store. Add it as a custom repository.
 6. Open **Settings → Devices & services → Add integration**, choose **Awox SL-W10**, and enter the speaker's address on the home network.
 
 The light port is chosen each time the speaker starts. The integration finds it and remembers it.
+
+## Audio
+
+Sound is a separate Home Assistant integration. Open **Settings → Devices & services → Add integration**, choose **DLNA Digital Media Renderer**, and select the speaker if it appears. When the list only offers a manual connection, paste the speaker's MediaRenderer description address, which looks like `http://192.168.1.50:57478/aw`. That port is chosen when the speaker starts, so the address changes after a restart. The speaker fetches `http` streams only. A station address that starts with `https://`, or redirects to one, stops with an error. Music Assistant can play those stations: add the speaker under **Settings → Players → Player support → DLNA**, enable the advanced setting, and put the speaker's IP address in **Manual device addresses**. Music Assistant then fetches the station and sends the speaker an `http` stream.
