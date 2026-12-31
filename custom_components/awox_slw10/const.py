@@ -5,7 +5,6 @@ DOMAIN = "awox_slw10"
 CONF_HOST = "host"
 
 API_PORT = 34000
-MIRED_COOL = 153
-MIRED_WARM = 370
-MIN_KELVIN = round(1_000_000 / MIRED_WARM)
-MAX_KELVIN = round(1_000_000 / MIRED_COOL)
+# X_WhiteLight Temperature is Kelvin. The service description allows 2700–6000.
+MIN_KELVIN = 2700
+MAX_KELVIN = 6000

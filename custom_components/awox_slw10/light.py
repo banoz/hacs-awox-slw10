@@ -16,7 +16,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import AwoxCoordinator
-from .const import DOMAIN, MAX_KELVIN, MIN_KELVIN, MIRED_COOL, MIRED_WARM
+from .const import DOMAIN, MAX_KELVIN, MIN_KELVIN
 from .upnp import CannotConnect
 
 
@@ -28,14 +28,8 @@ def _brightness(level: int) -> int:
     return max(0, min(255, round(level * 255 / 100)))
 
 
-def _temperature(kelvin: int) -> int:
-    mired = min(MIRED_WARM, max(MIRED_COOL, 1_000_000 / kelvin))
-    return max(0, min(100, round((mired - MIRED_COOL) * 100 / (MIRED_WARM - MIRED_COOL))))
-
-
 def _kelvin(temperature: int) -> int:
-    mired = MIRED_COOL + max(0, min(100, temperature)) * (MIRED_WARM - MIRED_COOL) / 100
-    return max(MIN_KELVIN, min(MAX_KELVIN, round(1_000_000 / mired)))
+    return max(MIN_KELVIN, min(MAX_KELVIN, int(temperature)))
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -106,12 +100,12 @@ class AwoxLight(LightEntity):
         """Apply power and whichever color the card sent."""
         data = self.coordinator.data
         level = _level(kwargs.get(ATTR_BRIGHTNESS, self.brightness or 255))
-        temperature = data.temperature if data else 0
+        temperature = data.temperature if data else 3850
         red, green, blue = data.red if data else 255, data.green if data else 255, data.blue if data else 255
         color = bool(data and data.color)
         if ATTR_COLOR_TEMP_KELVIN in kwargs:
             color = False
-            temperature = _temperature(kwargs[ATTR_COLOR_TEMP_KELVIN])
+            temperature = _kelvin(kwargs[ATTR_COLOR_TEMP_KELVIN])
         elif ATTR_RGB_COLOR in kwargs:
             color = True
             red, green, blue = kwargs[ATTR_RGB_COLOR]
@@ -123,7 +117,7 @@ class AwoxLight(LightEntity):
         await self._apply(
             False,
             data.level if data else 100,
-            data.temperature if data else 0,
+            data.temperature if data else 3850,
             bool(data and data.color),
             data.red if data else 0,
             data.green if data else 0,

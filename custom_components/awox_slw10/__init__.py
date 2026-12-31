@@ -11,7 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_HOST, DOMAIN
+from .const import CONF_HOST, DOMAIN, MAX_KELVIN, MIN_KELVIN
 from .upnp import CannotConnect, LightRoot, discover, soap, value
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,6 +101,10 @@ class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
         status = value(self._call(SWITCH, SWITCH_SERVICE, "GetStatus"), "ResultStatus")
         level = value(self._call(DIMMING, DIMMING_SERVICE, "GetLoadLevelStatus"), "retLoadlevelStatus")
         temperature = value(self._call(WHITE, WHITE_SERVICE, "GetTemperature"), "Temperature")
+        reported = int(temperature or MIN_KELVIN)
+        if reported < MIN_KELVIN:
+            # A value below the Kelvin range is the old 0–100 slider, warm at 100.
+            reported = MAX_KELVIN - round(max(0, min(100, reported)) * (MAX_KELVIN - MIN_KELVIN) / 100)
         mode = value(self._call(COLOR, COLOR_SERVICE, "GetCurrentMode"), "CurrentMode")
         rgb = value(self._call(COLOR, COLOR_SERVICE, "GetRGBColor"), "RGBColor") or "0,0,0"
         parts = [piece.strip() for piece in rgb.split(",")]
@@ -111,7 +115,7 @@ class AwoxCoordinator(DataUpdateCoordinator[AwoxData]):
         return AwoxData(
             on=status in {"1", "true", "True"},
             level=max(0, min(100, int(level or 0))),
-            temperature=max(0, min(100, int(temperature or 0))),
+            temperature=max(MIN_KELVIN, min(MAX_KELVIN, reported)),
             color=mode in {"1", "true", "True"},
             red=red,
             green=green,
